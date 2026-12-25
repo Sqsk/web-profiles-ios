@@ -51,17 +51,19 @@ final class AppModel: ObservableObject {
     @Published var showSwitcher = false
 
     init() {
+        let loaded: [WebProfile]
         if let data = UserDefaults.standard.data(forKey: "profiles"),
            let decoded = try? JSONDecoder().decode([WebProfile].self, from: data),
            !decoded.isEmpty {
-            profiles = decoded
+            loaded = decoded
         } else {
-            profiles = Self.seed
+            loaded = Self.seed
         }
+        profiles = loaded
         let saved = UserDefaults.standard.string(forKey: "currentProfile")
             .flatMap(UUID.init(uuidString:))
-        currentID = saved.flatMap { id in profiles.first { $0.id == id }?.id }
-            ?? profiles[0].id
+        currentID = saved.flatMap { id in loaded.first { $0.id == id }?.id }
+            ?? loaded[0].id
     }
 
     // Initial preset only; everything is editable in-app afterwards.
