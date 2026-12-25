@@ -135,15 +135,18 @@ struct ContentView: View {
                     Spacer()
                     Circle()
                         .fill(Color(hex: model.current.colorHex))
-                        .frame(width: 14, height: 14)
+                        .frame(width: 20, height: 20)
                         .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1))
-                        .padding(10)
+                        .frame(width: 56, height: 56)
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 30)
                         .contentShape(Rectangle())
                         .onTapGesture { model.showSwitcher = true }
                 }
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $model.showSwitcher) {
             SwitcherView().environmentObject(model)
         }
@@ -390,6 +393,7 @@ struct WebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        webView.overrideUserInterfaceStyle = .dark
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         context.coordinator.webView = webView
         if let url = URL(string: profile.startURL) {
