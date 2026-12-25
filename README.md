@@ -18,3 +18,4 @@ iOS用 汎用マルチプロファイルWebアプリ
 2. Actionsタブで build-ipa が自動実行される
 3. 完了後、Artifactsから WebProfiles.ipa をダウンロード
 4. AltStore / SideStore でiPhoneへ入れる（無料Apple ID、7日ごとに再署名）
+
