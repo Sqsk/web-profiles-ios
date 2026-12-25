@@ -60,6 +60,12 @@ final class AppModel: ObservableObject {
             loaded = Self.seed
         }
         profiles = loaded
+        // didSet does not fire in init; without this the seed profiles
+        // (and their storeIDs) are regenerated every launch, which
+        // logged every account out on restart.
+        if let data = try? JSONEncoder().encode(loaded) {
+            UserDefaults.standard.set(data, forKey: "profiles")
+        }
         let saved = UserDefaults.standard.string(forKey: "currentProfile")
             .flatMap(UUID.init(uuidString:))
         currentID = saved.flatMap { id in loaded.first { $0.id == id }?.id }
@@ -353,6 +359,11 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
+        // Folder sync: profile name is the sync key on the tailnet server.
+        let syncJS = "window.__folderSync = {url: 'https://9800x3d-4070tis.tailbd3cd2.ts.net', profile: '\(profile.name)'};"
+        config.userContentController.addUserScript(
+            WKUserScript(source: syncJS, injectionTime: .atDocumentStart,
+                         forMainFrameOnly: true))
         var sources: [String] = []
         if !profile.bundledScript.isEmpty,
            let path = Bundle.main.path(forResource: profile.bundledScript, ofType: "js"),

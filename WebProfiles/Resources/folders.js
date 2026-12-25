@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Muse Chat Folders
 // @namespace    muse-chat-folders
-// @version      1.1.61
+// @version      1.1.65
 // @description  サイドチャットをフォルダ分けする（色・アイコン・折りたたみ・ドラッグ分類）
 // @match        https://muse.ai/*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
   if (window.__museChatFolders) return;
   window.__museChatFolders = true;
 
-  const VERSION = '1.1.64';
+  const VERSION = '1.1.65';
   const STORE_KEY = 'muse-chat-folders-v1';
   const PRESET_COLORS = ['#e5e5e5', '#ff5c5c', '#ff8a3d', '#ffc53d', '#3ddc84', '#3da9fc', '#b388ff', '#ff7ac6'];
   const NAV_LABELS = new Set([
@@ -109,6 +109,10 @@
   const saveState = () => {
     stateRaw = JSON.stringify(state);
     localStorage.setItem(STORE_KEY, stateRaw);
+    if (!applyingRemote) {
+      localStorage.setItem(STORE_KEY + '-updated', new Date().toISOString());
+      queueSyncPush();
+    }
   };
   // Split panes each run this script with their own in-memory
   // state; without syncing, folder state differs per pane and a
@@ -413,6 +417,10 @@
       border:1px solid color-mix(in srgb,var(--mfo-text) 16%,transparent);border-radius:12px;
       background:var(--mfo-field);color:var(--mfo-text);padding:12px;margin-top:16px;
       font:16px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;outline:0}
+    .mfo-sync-row{display:flex;gap:8px;margin-top:16px}
+    .mfo-sync-profile{flex:1;min-width:0;height:40px;box-sizing:border-box;
+      border:1px solid color-mix(in srgb,var(--mfo-text) 16%,transparent);border-radius:12px;
+      background:var(--mfo-field);color:var(--mfo-text);padding:0 12px;font-size:16px;outline:0}
     .mfo-transfer-status{min-height:20px;margin-top:10px;font-size:13px;line-height:20px;color:var(--mfo-text-2)}
     .mfo-transfer-foot{flex-wrap:wrap}
     .mfo-transfer-foot .mfo-btn{height:40px}
@@ -1053,6 +1061,66 @@
     return { folders, assignments, order };
   }
 
+
+  // ---------- automatic sync (tailnet server) ----------
+  // Config: window.__folderSync (injected by WebProfiles) or
+  // localStorage 'muse-folder-sync' {url, profile} set in the
+  // transfer dialog. Last-write-wins by updatedAt; an empty state
+  // never overwrites a non-empty one (server enforces too).
+  let applyingRemote = false;
+  let syncTimer = null;
+  const syncConfig = () => {
+    try {
+      const c = window.__folderSync
+        || JSON.parse(localStorage.getItem('muse-folder-sync') || 'null');
+      if (c && c.url && c.profile) return c;
+    } catch { /* no config */ }
+    return null;
+  };
+  const syncEndpoint = () => {
+    const c = syncConfig();
+    return c ? c.url.replace(/\/$/, '') + '/folders/' + encodeURIComponent(c.profile) : null;
+  };
+  async function syncPull() {
+    const url = syncEndpoint();
+    if (!url) return;
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const remote = await res.json();
+      const localUpdated = localStorage.getItem(STORE_KEY + '-updated') || '';
+      if (!remote.updatedAt || remote.updatedAt <= localUpdated) return;
+      const next = sanitizeState(remote);
+      if (!next || (!next.folders.length && state.folders.length)) return;
+      applyingRemote = true;
+      state = next;
+      saveState();
+      applyingRemote = false;
+      localStorage.setItem(STORE_KEY + '-updated', remote.updatedAt);
+      lastSignature = '';
+      apply();
+    } catch { /* offline / not on tailnet */ }
+  }
+  async function syncPush() {
+    const url = syncEndpoint();
+    if (!url || !state.folders.length) return;
+    const updatedAt = localStorage.getItem(STORE_KEY + '-updated')
+      || new Date().toISOString();
+    try {
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updatedAt, state }),
+      });
+      if (res.status === 409) syncPull();
+    } catch { /* offline / not on tailnet */ }
+  }
+  function queueSyncPush() {
+    if (!syncConfig()) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncPush, 2000);
+  }
+
   function exportText() {
     return JSON.stringify({
       app: 'muse-chat-folders',
@@ -1079,6 +1147,10 @@
           <div class="mfo-dialog-sub">WindowsとiOSで同じフォルダを使うためのJSON。チャット名を含むので、送り先に注意。</div>
         </div>
         <button class="mfo-x" aria-label="閉じる">×</button>
+      </div>
+      <div class="mfo-sync-row">
+        <input class="mfo-sync-profile" type="text" placeholder="同期プロファイル名（例: みゅー）" aria-label="同期プロファイル名">
+        <button class="mfo-btn mfo-btn-cancel mfo-sync-save">自動同期を設定</button>
       </div>
       <textarea class="mfo-transfer-text" spellcheck="false" aria-label="フォルダデータJSON"></textarea>
       <div class="mfo-transfer-status" role="status"></div>
@@ -1117,6 +1189,23 @@
       e.stopPropagation();
       close();
     });
+    const syncInput = dialog.querySelector('.mfo-sync-profile');
+    const existingSync = syncConfig();
+    if (existingSync) syncInput.value = existingSync.profile;
+    dialog.querySelector('.mfo-sync-save')
+      .addEventListener('click', () => {
+        const profile = syncInput.value.trim();
+        if (!profile) {
+          status.textContent = '同期プロファイル名を入れて。';
+          return;
+        }
+        localStorage.setItem('muse-folder-sync', JSON.stringify({
+          url: 'https://9800x3d-4070tis.tailbd3cd2.ts.net',
+          profile,
+        }));
+        status.textContent = `自動同期を設定した（${profile}）。今すぐ同期する。`;
+        syncPull().then(() => syncPush());
+      });
     dialog.querySelector('.mfo-transfer-reset')
       .addEventListener('click', showCurrent);
     dialog.querySelector('.mfo-transfer-copy')
@@ -2632,6 +2721,11 @@
     resizeTimer = setTimeout(schedule, 300);
   }, { passive: true });
   setInterval(apply, 10000);
+  syncPull();
+  setInterval(syncPull, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncPull();
+  });
   apply();
   console.info(`[Muse Chat Folders] v${VERSION} loaded.`);
 })();
